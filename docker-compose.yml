@@ -1,0 +1,85 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database for File Metadata & Users
+  postgres:
+    image: postgres:16-alpine
+    container_name: cloudvault-db
+    environment:
+      POSTGRES_USER: cloudvault_user
+      POSTGRES_PASSWORD: cloudvault_secure_password
+      POSTGRES_DB: cloudvault
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cloudvault_user -d cloudvault"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - cloudvault-network
+
+  # MinIO S3-Compatible Storage (Local S3 Simulation / Dev Mode)
+  minio:
+    image: minio/minio:latest
+    container_name: cloudvault-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadminpassword
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - cloudvault-network
+
+  # CloudVault FastAPI Backend Service
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: cloudvault-backend
+    environment:
+      PROJECT_NAME: "CloudVault"
+      DATABASE_URL: "postgresql://cloudvault_user:cloudvault_secure_password@postgres:5432/cloudvault"
+      SECRET_KEY: "cloudvault-production-secret-key-change-me-for-security-2026!"
+      AWS_ACCESS_KEY_ID: "minioadmin"
+      AWS_SECRET_ACCESS_KEY: "minioadminpassword"
+      AWS_REGION: "us-east-1"
+      AWS_S3_BUCKET_NAME: "cloudvault-storage"
+      AWS_S3_ENDPOINT_URL: "http://minio:9000"
+      S3_PRESIGNED_EXPIRATION_SECONDS: "3600"
+      STORAGE_DEFAULT_QUOTA_BYTES: "524288000"
+      MAX_FILE_SIZE_BYTES: "104857600"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - cloudvault-network
+
+  # CloudVault React Frontend (Vite + Tailwind + Nginx)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: cloudvault-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - cloudvault-network
+
+volumes:
+  postgres_data:
+  minio_data:
+
+networks:
+  cloudvault-network:
+    driver: bridge
